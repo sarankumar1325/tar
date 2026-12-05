@@ -3,7 +3,7 @@
 // For the full copyright and license information, please view the LICENSE
 // file that was distributed with this source code.
 
-use crate::compression::open_archive_reader;
+use crate::compression::{open_archive_reader, CountingReader};
 use crate::errors::{finish_after_previous_errors, report_recoverable, TarError};
 use crate::CompressionMode;
 use std::collections::HashSet;
@@ -30,6 +30,7 @@ pub fn extract_archive(
     verbose: bool,
     compression: CompressionMode,
 ) -> UResult<()> {
+    let (input, archive_bytes) = CountingReader::new(input);
     let reader = open_archive_reader(input, compression)?;
     let mut archive = Archive::new(reader);
     let mut out = BufWriter::new(io::stdout().lock());
@@ -77,6 +78,12 @@ pub fn extract_archive(
     }
 
     out.flush().map_err(TarError::Io)?;
+    if archive_bytes.get() == 0 {
+        // An archive with no bytes at all, as an empty file. GNU tar reports it
+        // and exits with status 2 (a compressed stream of nothing is accepted).
+        report_recoverable(&TarError::NotATarArchive)?;
+        return finish_after_previous_errors();
+    }
     if refused_member {
         return finish_after_previous_errors();
     }

@@ -1371,6 +1371,42 @@ fn test_posix_b_matches_dash_prefix_failure() {
         .stderr_contains("unexpected argument '-b'");
 }
 
+// An archive with no bytes at all is refused, like GNU tar does.
+#[test]
+fn test_list_and_extract_empty_archive_fail() {
+    let (at, _ucmd) = at_and_ucmd!();
+    at.touch("empty.tar");
+
+    for op in ["-tf", "-xf"] {
+        new_ucmd!()
+            .args(&[op, "empty.tar"])
+            .current_dir(at.as_string())
+            .fails()
+            .code_is(2)
+            .no_stdout()
+            .stderr_contains(": This does not look like a tar archive\n")
+            .stderr_contains(": Exiting with failure status due to previous errors\n");
+        new_ucmd!()
+            .args(&[op, "-"])
+            .current_dir(at.as_string())
+            .pipe_in("")
+            .fails()
+            .code_is(2)
+            .stderr_contains("This does not look like a tar archive");
+    }
+}
+
+// A compressed stream of nothing is an empty archive, not an error.
+#[test]
+fn test_list_gzip_of_nothing_succeeds() {
+    let (at, mut ucmd) = at_and_ucmd!();
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::flush(&mut encoder).unwrap();
+    at.write_bytes("empty.tar.gz", &encoder.finish().unwrap());
+
+    ucmd.args(&["-tf", "empty.tar.gz"]).succeeds().no_output();
+}
+
 // List operation tests
 
 #[test]

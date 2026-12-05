@@ -76,6 +76,10 @@ pub enum TarError {
     #[error("{path}: Member name contains '..'")]
     MemberNameContainsDotDot { path: PathBuf },
 
+    /// The archive has no bytes at all
+    #[error("This does not look like a tar archive")]
+    NotATarArchive,
+
     /// Errors that were reported earlier and recovered from
     #[error("Exiting with failure status due to previous errors")]
     PreviousErrors,

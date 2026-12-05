@@ -7,7 +7,9 @@ use crate::errors::TarError;
 use crate::CompressionMode;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
+use std::cell::Cell;
 use std::io::{BufReader, Cursor, Read, Write};
+use std::rc::Rc;
 
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
 
@@ -31,6 +33,35 @@ where
     };
 
     Ok(reader)
+}
+
+/// Counts the bytes read from the archive input, before any decompression.
+/// GNU tar refuses an archive with no bytes at all.
+pub(crate) struct CountingReader<R> {
+    inner: R,
+    count: Rc<Cell<u64>>,
+}
+
+impl<R: Read> CountingReader<R> {
+    /// The reader and a handle to the number of bytes read through it so far.
+    pub(crate) fn new(inner: R) -> (Self, Rc<Cell<u64>>) {
+        let count = Rc::new(Cell::new(0));
+        (
+            Self {
+                inner,
+                count: Rc::clone(&count),
+            },
+            count,
+        )
+    }
+}
+
+impl<R: Read> Read for CountingReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.count.set(self.count.get() + n as u64);
+        Ok(n)
+    }
 }
 
 pub(crate) struct ArchiveWriter<W: Write> {
@@ -202,6 +233,23 @@ mod tests {
         let mut contents = Vec::new();
         reader.read_to_end(&mut contents).unwrap();
         assert!(contents.is_empty());
+    }
+
+    #[test]
+    fn counting_reader_counts_raw_input_bytes() {
+        let (input, count) = CountingReader::new(OneByteReader {
+            inner: Cursor::new(gzip_bytes(b"payload")),
+        });
+        let compressed_len = gzip_bytes(b"payload").len() as u64;
+        let mut reader = open_archive_reader(input, CompressionMode::Auto).unwrap();
+        let mut decoded = Vec::new();
+        reader.read_to_end(&mut decoded).unwrap();
+        assert_eq!(decoded, b"payload");
+        assert_eq!(count.get(), compressed_len);
+
+        let (mut empty, count) = CountingReader::new(io::empty());
+        assert_eq!(empty.read(&mut [0u8; 8]).unwrap(), 0);
+        assert_eq!(count.get(), 0);
     }
 
     #[test]
